@@ -94,6 +94,7 @@
     "**/nx/minimatch": "^9.0.7",
     "**/@nx/devkit/minimatch": "^9.0.7",
     "**/@nx/jest/minimatch": "^9.0.7",
-    "**/@nx/js/minimatch": "^9.0.7"
+    "**/@nx/js/minimatch": "^9.0.7",
+    "ws": "^8.23.0"
   }
 }
