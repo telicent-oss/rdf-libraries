@@ -66,19 +66,17 @@ export const init = async (
   return moduleStyles;
 };
 
-export const findByClassUri = (
-  maybeClassUri: string
-) => {
+export const iconStyleForType = (maybeClassUri: string) => {
   const classUriRes = URISegmentOrHashSchema.safeParse(maybeClassUri);
   if (!classUriRes.success) {
-    return  {
-        classUri: "Unknown",
-        color: "#DDDDDD",
-        backgroundColor: "#121212",
-        iconFallbackText: "?",
-        alt: "Unknown"
-      };
-  } 
+    return {
+      classUri: "Unknown",
+      color: "#DDDDDD",
+      backgroundColor: "#121212",
+      iconFallbackText: "?",
+      alt: "Unknown",
+    };
+  }
   try {
     assertModulesStyles();
   } catch (error) {
@@ -86,4 +84,15 @@ export const findByClassUri = (
   }
 
   return findIcon(moduleStyles, classUriRes.data);
+};
+
+/** @deprecated Use iconStyleForType, or iconStyleFor for a list of types. */
+export const findByClassUri = iconStyleForType;
+
+/** First type with an icon, else the first type's initials. */
+export const iconStyleFor = (types: string[]) => {
+  if (!types?.length) return iconStyleForType("");
+
+  const typeWithIcon = types.find((type) => iconStyleForType(type).faIcon);
+  return iconStyleForType(typeWithIcon ?? types[0]);
 };

@@ -1,5 +1,5 @@
 import { OntologyService } from "@telicent-oss/ontologyservice";
-import { findByClassUri, init, name, version } from "./index";
+import { findByClassUri, iconStyleFor, iconStyleForType, init, name, version } from "./index";
 
 const spies = {
   console: {
@@ -31,6 +31,12 @@ jest.mock("@telicent-oss/ontologyservice", () => {
             faUnicode: "<faUnicode>",
           },
         },
+        ["http://example.com#noIcon"]: {
+          defaultStyles: {
+            dark: { backgroundColor: "<backgroundColor>", color: "<color>" },
+          },
+          defaultIcons: { faIcon: "", faUnicode: "" },
+        },
       })
     );
   }
@@ -56,7 +62,7 @@ describe("OntologyService Module", () => {
 
   it("Fails to finds icon by class URI, if not init'd", async () => {
     expect(() =>
-      findByClassUri("http://domain.com#test")
+      iconStyleForType("http://domain.com#test")
     ).toMatchInlineSnapshot(`[Function]`);
   });
 
@@ -76,13 +82,13 @@ describe("OntologyService Module", () => {
   });
 
   it("Fails to finds icon by class URI, if URI doesn't contain hash or urlsegment", async () => {
-    expect(() => findByClassUri("testUri")).toMatchInlineSnapshot(`[Function]`);
+    expect(() => iconStyleForType("testUri")).toMatchInlineSnapshot(`[Function]`);
   });
 
   it("finds icon by class URI", async () => {
     await init(Promise.resolve(ontologyService));
 
-    const result = findByClassUri("http://example.com#term");
+    const result = iconStyleForType("http://example.com#term");
     expect(result).toMatchInlineSnapshot(`
       {
         "alt": "term",
@@ -99,7 +105,7 @@ describe("OntologyService Module", () => {
   it("does not find icon by class URI, so creates a stub", async () => {
     await init(Promise.resolve(ontologyService));
 
-    const result = findByClassUri("http://example.com#does-not-exist");
+    const result = iconStyleForType("http://example.com#does-not-exist");
     expect(result).toMatchInlineSnapshot(`
       {
         "alt": "does-not-exist",
@@ -109,5 +115,61 @@ describe("OntologyService Module", () => {
         "iconFallbackText": "DNE",
       }
     `);
+  });
+
+  it("keeps findByClassUri as an alias of iconStyleForType", () => {
+    expect(findByClassUri).toBe(iconStyleForType);
+  });
+
+  describe("iconStyleFor", () => {
+    beforeEach(async () => {
+      await init(Promise.resolve(ontologyService));
+    });
+
+    it("picks a later type when the first has no icon", () => {
+      const result = iconStyleFor([
+        "http://example.com#does-not-exist",
+        "http://example.com#term",
+      ]);
+      expect(result).toMatchObject({
+        classUri: "http://example.com#term",
+        faIcon: "<faIcon>",
+      });
+    });
+
+    it("picks the first type when it has an icon", () => {
+      const result = iconStyleFor([
+        "http://example.com#term",
+        "http://example.com#does-not-exist",
+      ]);
+      expect(result.classUri).toBe("http://example.com#term");
+    });
+
+    it("skips a styled type whose icon is empty", () => {
+      const result = iconStyleFor([
+        "http://example.com#noIcon",
+        "http://example.com#term",
+      ]);
+      expect(result.classUri).toBe("http://example.com#term");
+    });
+
+    it("falls back to the first type's initials when no type has an icon", () => {
+      const result = iconStyleFor([
+        "http://example.com#does-not-exist",
+        "http://example.com#noIcon",
+      ]);
+      expect(result).toMatchObject({
+        classUri: "http://example.com#does-not-exist",
+        iconFallbackText: "DNE",
+      });
+      expect(result.faIcon).toBeUndefined();
+    });
+
+    it("returns the unknown style for an empty list", () => {
+      expect(iconStyleFor([])).toMatchObject({
+        classUri: "Unknown",
+        iconFallbackText: "?",
+      });
+    });
   });
 });
