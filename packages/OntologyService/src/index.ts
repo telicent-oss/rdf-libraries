@@ -10,6 +10,7 @@ import {
   LongURI,
   QueryResponse,
   RdfService,
+  RDFServiceConfig,
   RDFSResource,
   ResourceDescription,
   SPARQLQuerySolution,
@@ -1278,15 +1279,18 @@ export class OntologyService extends RdfService {
    * @param dataset - the dataset name in the triplestore
    * @param defaultUriStub - the default stub to use when building GUID URIs
    * @param defaultSecurityLabel - the security label to apply to data being created in the triplestore (only works in Telicent CORE stack)
+   * @param write - set to true to allow updates
+   * @param config - passed to RdfService, for example a `fetch` that adds login
    */
   constructor(
     triplestoreUri = "http://localhost:3030/",
     dataset = "ontology",
     defaultUriStub = "http://telicent.io/ontology/",
     defaultSecurityLabel = "",
-    write: boolean = false
+    write: boolean = false,
+    config: RDFServiceConfig = {}
   ) {
-    super(triplestoreUri, dataset, defaultUriStub, defaultSecurityLabel, write);
+    super(triplestoreUri, dataset, defaultUriStub, defaultSecurityLabel, write, config);
     this.telDiagram = this.telicent + "Diagram";
     this.telUUID = this.telicent + "uuid";
     this.telElementStyle = this.telicent + "elementStyle";

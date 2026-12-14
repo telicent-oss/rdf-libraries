@@ -559,3 +559,19 @@ describe("Diagram", () => {
     expect(d.constructorPromises.length).toBeGreaterThan(0);
   });
 });
+
+describe("OntologyService config", () => {
+  it("passes the given fetch on to RdfService", async () => {
+    const given = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ boolean: true }),
+    });
+    const os = new OntologyService(MOCK_URL, undefined, undefined, undefined, false, {
+      fetch: given,
+    });
+
+    await os.runQuery("ASK WHERE {}");
+
+    expect(given).toHaveBeenCalledWith(os.queryEndpoint, expect.anything());
+  });
+});

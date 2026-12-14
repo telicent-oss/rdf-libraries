@@ -344,3 +344,42 @@ describe("RdfService.find / rankedWrap", () => {
     expect(out.map((r) => r.score)).toEqual([3, 1]);
   });
 });
+
+describe("RdfService fetch option", () => {
+  const okResponse = () =>
+    ({
+      ok: true,
+      json: async () => ({ boolean: true }),
+      text: async () => "done",
+    } as unknown as Response);
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("uses the global fetch when none is given", async () => {
+    const globalFetch = jest.spyOn(globalThis, "fetch").mockResolvedValue(okResponse());
+    const svc = makeService();
+
+    await svc.runQuery("ASK WHERE {}");
+
+    expect(globalFetch).toHaveBeenCalledWith(svc.queryEndpoint, expect.anything());
+  });
+
+  it("uses the given fetch for queries and updates", async () => {
+    const globalFetch = jest.spyOn(globalThis, "fetch");
+    const given = jest.fn().mockResolvedValue(okResponse());
+    const config = { NO_WARNINGS: true, fetch: given };
+    const svc = new RdfService(MOCK_URL, "ds", undefined, undefined, true, config);
+
+    await svc.runQuery("ASK WHERE {}");
+    await svc.runUpdate(["INSERT DATA { <a> <b> <c> }"]);
+
+    expect(given.mock.calls.map(([url]) => url)).toEqual([
+      svc.queryEndpoint,
+      svc.updateEndpoint,
+    ]);
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(svc.config).toBe(config);
+  });
+});
