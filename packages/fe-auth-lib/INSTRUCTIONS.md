@@ -1,248 +1,61 @@
-# SPA Client Authentication Guide
+# How the login flow works
 
-This Single Page Application (SPA) client implements OAuth2 Authorization Code flow with PKCE for secure authentication with the Auth Server's session-based system.
+Each section covers one moment in the flow. The auth server endpoints are named so the steps can be matched to network traffic.
 
-## Architecture
+## Page load
 
-- **Auth Server**: `http://auth.telicent.localhost` - Handles authentication and sessions
-- **SPA Client**: `http://demo.telicent.localhost` - Frontend application
-- **Protected APIs**: `http://api.telicent.localhost` - External APIs protected by auth server
+1. `start()` calls `GET /session/check` with the cookie only.
+2. If the cookie is valid, the server returns an id token. The user is read from it, and the status becomes `signedIn` in same-site mode.
+3. If not, the library saves one-time values (state, nonce and PKCE verifier) in `sessionStorage`. These are not tokens.
+4. It then redirects to `/oauth2/authorize`. If the auth server remembers the user, it returns straight away with no login screen.
 
-## Authentication Flow
+## Return from the login page
 
-```
-┌───────────────────────────┐    ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Client                  │    │  Auth Server    │    │  External IDP   │    │  Protected API  │
-│ (demo.telicent.localhost) │    │    (auth)       │   (| Keycloak)    │    │ (api.telicent.localhost) │
-└───────────────────────────┘    └─────────────────┘    └─────────────────┘    └─────────────────┘
-         │                       │                       │                       │
-         ├─1. login()────────────→│                       │                       │
-         │   Generate state,      │                       │                       │
-         │   nonce, PKCE          │                       │                       │
-         │                       │                       │                       │
-         │←─2. Redirect to────────┤                       │                       │
-         │   /oauth2/authorize    │                       │                       │
-         │                       │                       │                       │
-         │                       ├─3. Delegate to IDP───→│                       │
-         │                       │                       │                       │
-         │                       │←─4. User auth + consent┤                       │
-         │                       │                       │                       │
-         │←─5. Callback with─────┤                       │                       │
-         │   auth code + state   │                       │                       │
-         │                       │                       │                       │
-         ├─6. Exchange code──────→│                       │                       │
-         │   POST /oauth2/session│                       │                       │
-         │   + PKCE verifier      │                       │                       │
-         │   (SECURE: access      │                       │                       │
-         │   token never exposed) │                       │                       │
-         │                       │                       │                       │
-         │←─7. Session + ID token┤                       │                       │
-         │   (via domain cookies)│                       │                       │
-         │                       │                       │                       │
-         ├─8. Validate ID token──│                       │                       │
-         │   + nonce verification│                       │                       │
-         │                       │                       │                       │
-         ├─9. API Request────────────────────────────────────────────────────────→│
-         │   with domain cookies │                       │                       │
-         │   (credentials: include)                      │                       │
-         │                       │                       │                       │
-         │                       │←─10. Forward Auth─────────────────────────────┤
-         │                       │    Validate session  │                       │
-         │                       │                       │                       │
-         │                       ├─11. Auth Headers─────────────────────────────→│
-         │                       │    X-Auth-User, etc   │                       │
-         │                       │                       │                       │
-         │←─12. API Response─────────────────────────────────────────────────────┤
-         │                       │                       │                       │
-```
+1. `start()` sees the return address and reads the saved values. It deletes them at once.
+2. It swaps the code for tokens with `POST /oauth2/token`, and checks the id token's nonce, audience and times.
+3. It calls `GET /session/check` with the cookie only, once more:
+   - **Yes:** same-site. The token is dropped, and the cookie carries the session.
+   - **No:** cross-site. The session token is kept in memory only.
+4. It puts the address back to the page the user asked for, without a reload.
 
-## Quick Start
+## Sending a request
 
-### 1. Include the Client Library
+1. **Same-site:** the request carries the cookie and no `Authorization` header. Writes add `X-XSRF-TOKEN`.
+2. **Cross-site:** the request carries `Authorization: Bearer <token>`.
 
-```html
-<script src="js/auth-server-oauth.js"></script>
-```
+Same-site never sends the header. The auth server reads a header before the cookie, so an old token in a header would beat a newer session in the cookie.
 
-### 2. Initialize and Use
+## Session expiry
 
-```javascript
-// Initialize client
-const authClient = new AuthServerOAuth2Client({
-  authServerUrl: "http://auth.telicent.localhost",
-  clientId: "spa-client",
-  redirectUri: window.location.origin + "/callback.html",
-  scope: "openid profile message.read message.write",
-});
+1. A 401 makes the status `expired`. The request waits with no time limit.
+2. The app shows a box, and the user signs in through a popup at the popup return address.
+3. The popup passes its result to the opening window and closes. The opener swaps the code.
+4. **Same user:** waiting requests are resent once. **Different user:** they're cancelled, and `userChanged` fires.
 
-// Check authentication status
-authClient.isAuthenticated().then((isAuth) => {
-  if (isAuth) {
-    // User is authenticated - load main app
-    const userInfo = authClient.getUserInfo();
-    console.log("Welcome,", userInfo.name);
-    loadMainApplication();
-  } else {
-    // Show login button
-    showLoginButton();
-  }
-});
+## Sign-out
 
-// Handle login
-function handleLogin() {
-  authClient.login(); // Redirects to auth server
-}
-```
+1. `signOut()` calls `POST /session/logout`.
+2. This tab signs out. Waiting requests are cancelled, and `signedOut` fires.
+3. A "signed out" message goes to every same-site tab on the `telicent-auth-v3` channel. Each one signs out too.
+4. If the server names an outside login provider, the browser goes to its logout page last.
 
-### 3. Callback Page (callback.html)
+## Other tabs (same-site only)
 
-```html
-<!DOCTYPE html>
-<html>
-  <head>
-    <title>Processing Login...</title>
-    <script src="js/auth-server-oauth.js"></script>
-  </head>
-  <body>
-    <div>Processing authentication...</div>
-    <script>
-      const authClient = new AuthServerOAuth2Client({
-        authServerUrl: "http://auth.telicent.localhost",
-        clientId: "spa-client",
-        redirectUri: window.location.origin + "/callback.html",
-        scope: "openid profile message.read message.write",
-      });
+1. Tabs share the session through the cookie, so they only need to hear about changes.
+2. "Signed in" as the same user closes an expired tab's box and resends its requests.
+3. "Signed in" as a different user cancels waiting requests, and fires `userChanged`.
+4. A tab that is loading or signed out ignores the messages. It waits for its own sign-in.
 
-      authClient
-        .handleCallback()
-        .then(() => {
-          console.log("Authentication successful");
-          window.location.href = "/dashboard.html";
-        })
-        .catch((error) => {
-          console.error("Authentication failed:", error);
-          window.location.href = "/?error=" + encodeURIComponent(error.message);
-        });
-    </script>
-  </body>
-</html>
-```
+## Closing or restoring a page
 
-## Core Methods
+1. **Cross-site:** closing or refreshing a tab ends its session with a background `POST /session/logout`. This keeps the user under the auth server's session limit.
+2. **Back button:** a page restored from the browser's cache checks `/session/check` again, because the session may have ended while it was away.
 
-### `login()`
+## What is stored where?
 
-Initiates OAuth2 flow with state, nonce, and PKCE parameters.
-
-### `handleCallback()`
-
-Processes OAuth callback, exchanges code for session, validates ID token with nonce.
-
-### `isAuthenticated()`
-
-Checks session validity with server (returns boolean).
-
-### `getUserInfo()`
-
-Gets user information from stored ID token (synchronous, no API call).
-
-### `getUserInfoFromAPI()`
-
-Fetches fresh user data from auth server API (async).
-
-### `makeAuthenticatedRequest(url, options)`
-
-Makes authenticated requests using domain cookies for all requests (no Authorization headers needed).
-
-### `logout()`
-
-Destroys session and clears local storage.
-
-## Authentication Methods
-
-The client uses domain cookies for all authentication:
-
-| Target            | Method                        | Purpose                                 |
-| ----------------- | ----------------------------- | --------------------------------------- |
-| All Subdomains    | Domain cookies (`.localhost`) | Seamless cross-subdomain authentication |
-| User Info Display | Cached ID token               | Local user data without API calls       |
-
-## ID Token Usage
-
-### When ID Tokens Are Retrieved
-
-1. **Initial Authentication**: ID token received in `/oauth2/session` response
-2. **Nonce Validation**: Token validated against stored nonce before use
-3. **Local Storage**: Validated token stored in `sessionStorage`
-
-### When ID Tokens Are Used
-
-- **User Info Display**: `getUserInfo()` reads from cached token
-- **Profile Information**: Name, email, roles extracted locally
-- **UI Updates**: Immediate user data without API calls
-
-### When ID Tokens Are NOT Used
-
-- **Session Validation**: `/session/check` validates server session via cookies
-- **API Authentication**: Domain cookies used for all API requests
-- **Fresh Data**: `getUserInfoFromAPI()` bypasses cached token
-
-## Security Features
-
-- **PKCE**: Proof Key for Code Exchange prevents code interception
-- **Nonce Validation**: Prevents ID token replay attacks
-- **State Parameter**: CSRF protection during OAuth flow
-- **Session Binding**: Tokens tied to specific authentication requests
-- **Secure Storage**: `sessionStorage` cleared on tab close
-- **Cross-Domain Security**: Proper CORS with credentials
-
-## Making API Calls
-
-```javascript
-// Automatic authentication handling
-const response = await authClient.makeAuthenticatedRequest(
-  "http://api.telicent.localhost/protected/data"
-);
-
-if (response.ok) {
-  const data = await response.json();
-  console.log("Protected data:", data);
-}
-```
-
-## Error Handling
-
-```javascript
-try {
-  await authClient.handleCallback();
-} catch (error) {
-  if (error.message.includes("Nonce validation failed")) {
-    console.error("Security validation failed");
-  } else if (error.message.includes("Session expired")) {
-    console.error("Please login again");
-  }
-  // Redirect to login
-  window.location.href = "/";
-}
-```
-
-## Session Management
-
-- **Server-Side Sessions**: Auth server manages session state via domain cookies
-- **Client Storage**: Only ID token in `sessionStorage` for offline user info
-- **Domain Cookies**: Session authentication handled automatically
-- **Expiration**: 2-hour default session lifetime
-- **Validation**: Regular session checks with auth server via cookies
-- **Cleanup**: Cookies cleared by server on logout
-
----
-
-## Development
-
-```bash
-npm run dev              # Start development server
-npm run build            # Build for production
-npm run serve            # Preview production build
-```
-
-For detailed API reference and integration examples, see [API_REFERENCE.md](API_REFERENCE.md) and [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md).
+| Where | What |
+|---|---|
+| `sessionStorage` | One-time sign-in values, during the trip to the login page only. |
+| Memory | The cross-site session token. |
+| Cookies | Set by the auth server, never read or written by the library apart from reading `XSRF-TOKEN`. |
+| `localStorage` | Nothing. |
