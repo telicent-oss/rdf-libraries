@@ -28,10 +28,12 @@ export interface AxiosLikeInterceptorManager<V> {
   eject(id: number): void;
 }
 
+// C and R come from the interceptors. request() takes a looser config in
+// axios, so it mustn't decide them, or a real axios instance won't fit.
 export interface AxiosLikeInstance<C, R> {
   interceptors: {
     request: AxiosLikeInterceptorManager<C>;
     response: AxiosLikeInterceptorManager<R>;
   };
-  request(config: C): Promise<R>;
+  request(config: NoInfer<C>): Promise<NoInfer<R>>;
 }

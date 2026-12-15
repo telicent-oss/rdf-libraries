@@ -97,7 +97,7 @@ Calls `handler` when an event happens. Returns a function that stops it.
 | Event | When | The app should |
 |---|---|---|
 | `userChanged` | A different user signed in, in this tab or another. | Clear its cached data and go to its home page. |
-| `resumed` | The same user signed back in after `expired`. | Refetch its data. |
+| `resumed` | The same user signed back in after `expired`. | Nothing. The waiting requests were already resent. |
 | `signedOut` | Signed out, with `source` set to `"thisTab"` or `"otherTab"`. | Clear its cached data and show the signed-out screen. |
 
 ### `dispose(): void`

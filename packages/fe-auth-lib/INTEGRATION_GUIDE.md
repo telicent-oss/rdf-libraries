@@ -14,7 +14,7 @@
    - `expired`: show a "You are not signed in" box with a button that calls `signInWithPopup()`.
    - `signedOut`: show a "You've signed out" screen with a button that calls `signInWithRedirect()`.
    - `userChanged`: clear cached data and go to the home page without a reload.
-   - `resumed`: refetch data.
+   - `resumed`: nothing. The library has already resent the requests that were waiting.
 
 ```ts
 import axios from "axios";

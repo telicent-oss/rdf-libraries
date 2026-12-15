@@ -649,10 +649,11 @@ export class AuthClient {
     const result = TabMessageSchema.safeParse(data);
     if (!result.success) return;
     const { status, user } = this.#state;
-    // A signed-out tab waits for its own Sign in click.
-    if (status === "loading" || status === "signedOut") return;
+    // A loading tab is about to ask the auth server itself.
+    if (status === "loading") return;
 
     const message = result.data;
+    if (status === "signedOut" && message.type === "signedOut") return;
     if (message.type === "signedOut") {
       this.#endSession("otherTab");
       return;

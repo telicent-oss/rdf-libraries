@@ -60,12 +60,15 @@ describe("failure path - AuthClient tab messages", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it("stays signed out when another tab signs in", async () => {
+  it("ignores another tab signing out while already signed out", async () => {
     const client = await signInSameSite();
     await postFromOtherTab({ type: "signedOut" });
+    const signedOut = jest.fn();
+    client.on("signedOut", signedOut);
 
-    await postFromOtherTab({ type: "signedIn", user: buildUser() });
+    await postFromOtherTab({ type: "signedOut" });
 
+    expect(signedOut).not.toHaveBeenCalled();
     expect(client.getState()).toMatchObject({ status: "signedOut", user: null });
   });
 

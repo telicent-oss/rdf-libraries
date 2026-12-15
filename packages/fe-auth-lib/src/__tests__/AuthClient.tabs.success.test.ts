@@ -166,6 +166,33 @@ describe("happy path - AuthClient tab messages", () => {
     });
   });
 
+  it("signs back in when another tab signs in after a sign-out", async () => {
+    const client = await signInSameSite();
+    const other = openOtherTab();
+    other.tab.postMessage({ type: "signedOut" });
+    await flushPromises();
+    const userChanged = jest.fn();
+    const resumed = jest.fn();
+    client.on("userChanged", userChanged);
+    client.on("resumed", resumed);
+
+    other.tab.postMessage({
+      type: "signedIn",
+      user: buildUser({ sub: "user-2" }),
+    });
+    await flushPromises();
+
+    expect(client.getState()).toMatchObject({
+      status: "signedIn",
+      user: { sub: "user-2" },
+      mode: "sameSite",
+      error: null,
+    });
+    expect(userChanged).not.toHaveBeenCalled();
+    expect(resumed).not.toHaveBeenCalled();
+    expect(other.received).not.toHaveBeenCalled();
+  });
+
   it("doesn't pass on news from another tab", async () => {
     await signInSameSite();
     const sender = openOtherTab();
