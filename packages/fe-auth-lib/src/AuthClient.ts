@@ -580,6 +580,14 @@ export class AuthClient {
         }
         finish(result.data.search);
       };
+      // Polling is the only way to know the popup was closed. While it's on
+      // the auth server's address, it's a cross-origin window, and the browser
+      // lets us read almost nothing from one: no close event, no unload, but
+      // `closed` is allowed. The poll runs only while the user is on the
+      // login page. The result comes back by message, which clears the timer.
+      // If the auth server ever sent Cross-Origin-Opener-Policy: same-origin,
+      // the browser would cut the link and `closed` would read true at once.
+      // It doesn't send one today.
       const timer = setInterval(() => {
         if (popup.closed) finish(null);
       }, 500);
