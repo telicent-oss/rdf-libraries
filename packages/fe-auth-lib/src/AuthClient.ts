@@ -208,6 +208,9 @@ export class AuthClient {
   #sessionToken: string | null = null;
   #state: AuthState;
   #startPromise: Promise<void> | null = null;
+  // Set by start() and cleared by dispose(). While false, nothing joins the
+  // tabs, so a check that finishes after dispose() leaves no channel open.
+  #listening = false;
   #waiting: WaitingRequest[] = [];
   // Each attached axios instance and its detach function.
   #attached = new WeakMap<object, () => void>();
@@ -233,12 +236,16 @@ export class AuthClient {
     this.dispose = this.dispose.bind(this);
   }
 
+  // Safe to call again after dispose(). The session check runs once per
+  // client, so a start after a dispose picks up from the current state.
   start(): Promise<void> {
-    if (!this.#startPromise) {
+    if (!this.#listening) {
+      this.#listening = true;
       window.addEventListener("pagehide", this.#onPageHide);
       window.addEventListener("pageshow", this.#onPageShow);
-      this.#startPromise = this.#check();
+      if (this.#state.mode === "sameSite") this.#joinTabs();
     }
+    this.#startPromise ??= this.#check();
     return this.#startPromise;
   }
 
@@ -379,21 +386,9 @@ export class AuthClient {
     const response = await this.#send(input, init);
 
     if (response.status !== 401) return response;
-    const { status, user } = this.#state;
-    if (status !== "signedIn" && status !== "expired") return response;
-    // The 401 was for the old user's session, so the new one isn't expired.
-    if (user?.sub !== sentAs) throw new AuthCancelledError("userChanged");
-
-    if (status === "signedIn") this.#setState({ status: "expired" });
-    return new Promise<Response>((resolve, reject) => {
-      this.#waiting.push({
-        // Goes through #send, so a second 401 is returned, not held again.
-        resend: () => {
-          this.#send(copy, init).then(resolve, reject);
-        },
-        cancel: reject,
-      });
-    });
+    // The resend goes through #send, so a second 401 is returned, not held.
+    const held = this.#holdUnauthorized(sentAs, () => this.#send(copy, init));
+    return held ?? response;
   };
 
   // Adds the login headers to an axios instance's requests, and holds its
@@ -425,25 +420,13 @@ export class AuthClient {
         if (!failed || failed.status !== 401) throw error;
         const { config } = failed;
         if (!sentAs.has(config) || RESENT in config) throw error;
-        const { status, user } = this.#state;
-        if (status !== "signedIn" && status !== "expired") throw error;
-        // The 401 was for the old user's session, so the new one isn't expired.
-        if (user?.sub !== sentAs.get(config)) {
-          throw new AuthCancelledError("userChanged");
-        }
 
-        if (status === "signedIn") this.#setState({ status: "expired" });
-        return new Promise<R>((resolve, reject) => {
-          this.#waiting.push({
-            resend: () => {
-              // Only configs from this instance's interceptor are in sentAs.
-              instance
-                .request({ ...config, [RESENT]: true } as C)
-                .then(resolve, reject);
-            },
-            cancel: reject,
-          });
-        });
+        // Only configs from this instance's interceptor are in sentAs.
+        const held = this.#holdUnauthorized(sentAs.get(config), () =>
+          instance.request({ ...config, [RESENT]: true } as C)
+        );
+        if (!held) throw error;
+        return held;
       }
     );
 
@@ -470,6 +453,7 @@ export class AuthClient {
   }
 
   dispose(): void {
+    this.#listening = false;
     window.removeEventListener("pagehide", this.#onPageHide);
     window.removeEventListener("pageshow", this.#onPageShow);
     this.#leaveTabs();
@@ -679,7 +663,8 @@ export class AuthClient {
   // Joins the same-site tab channel. Does nothing if already joined, or if
   // the browser has no BroadcastChannel.
   #joinTabs(): void {
-    if (this.#channel || typeof BroadcastChannel === "undefined") return;
+    if (!this.#listening || this.#channel) return;
+    if (typeof BroadcastChannel === "undefined") return;
     this.#channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
     this.#channel.onmessage = (event: MessageEvent) => {
       this.#onTabMessage(event.data);
@@ -807,6 +792,30 @@ export class AuthClient {
     const waiting = this.#waiting;
     this.#waiting = [];
     waiting.forEach(({ cancel }) => cancel(new AuthCancelledError(reason)));
+  }
+
+  // The one decision on a 401, shared by fetch and attachTo. Returns null
+  // when the 401 is the caller's to handle, or a promise that settles with
+  // the resend once the user signs back in. Throws userChanged when the
+  // request went out as a user who has since been replaced.
+  #holdUnauthorized<T>(
+    sentAs: string | undefined,
+    resend: () => Promise<T>
+  ): Promise<T> | null {
+    const { status, user } = this.#state;
+    if (status !== "signedIn" && status !== "expired") return null;
+    // The 401 was for the old user's session, so the new one isn't expired.
+    if (user?.sub !== sentAs) throw new AuthCancelledError("userChanged");
+
+    if (status === "signedIn") this.#setState({ status: "expired" });
+    return new Promise<T>((resolve, reject) => {
+      this.#waiting.push({
+        resend: () => {
+          resend().then(resolve, reject);
+        },
+        cancel: reject,
+      });
+    });
   }
 
   // Cookie only: no Authorization header, so the auth server reads the cookie.

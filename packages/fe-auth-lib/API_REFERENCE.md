@@ -102,7 +102,7 @@ Calls `handler` when an event happens. Returns a function that stops it.
 
 ### `dispose(): void`
 
-Stops listening to the page and other tabs, cancels waiting requests with reason `signedOut`, and drops all listeners. Use it in tests, or when the app unmounts.
+Stops listening to the page and other tabs, cancels waiting requests with reason `signedOut`, and drops all listeners. Use it in tests, or when the app unmounts. A later `start()` listens again and reuses the first session check, so React StrictMode's double mount in development is fine.
 
 ## Errors
 
