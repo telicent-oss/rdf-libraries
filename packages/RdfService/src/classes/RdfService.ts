@@ -100,7 +100,7 @@ export class RdfService extends AbstractConstructorPromises {
     defaultNamespace = "http://telicent.io/data/",
     defaultSecurityLabel = "",
     write = false,
-    config: { NO_WARNINGS?: boolean } = {}
+    config: RDFServiceConfig = {}
   ) {
     super();
     this.config = config;
@@ -281,6 +281,11 @@ export class RdfService extends AbstractConstructorPromises {
     return namespace + crypto.randomUUID();
   }
 
+  // The caller's fetch if given, else the global one at call time.
+  #fetch(input: string, init: RequestInit): Promise<Response> {
+    return (this.config.fetch ?? globalThis.fetch)(input, init);
+  }
+
   /**
    * @method runQuery
    * @remarks
@@ -290,7 +295,7 @@ export class RdfService extends AbstractConstructorPromises {
    * @returns the results of the query in standard SPARQL JSON results format
    */
   async runQuery<T>(query: string): Promise<QueryResponse<T>> {
-    const response = await fetch(this.queryEndpoint, {
+    const response = await this.#fetch(this.queryEndpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/sparql-query",
@@ -362,7 +367,7 @@ export class RdfService extends AbstractConstructorPromises {
         body: this.sparqlPrefixes + updateQuery,
       };
 
-      const response = await fetch(this.updateEndpoint, postObject);
+      const response = await this.#fetch(this.updateEndpoint, postObject);
       if (!response.ok) {
         throw response;
       }

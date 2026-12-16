@@ -193,4 +193,6 @@ export type RDFSResourceDescendant = {
 
 export type RDFServiceConfig = Partial<{
   NO_WARNINGS: boolean;
+  /** Sends every SPARQL request. Defaults to the global fetch. */
+  fetch: typeof fetch;
 }>;
