@@ -1,269 +1,118 @@
-# SPA Client API Reference
+# API reference
 
-Complete API reference for the AuthServerOAuth2Client class.
+Everything is a named export from `@telicent-oss/fe-auth-lib`.
 
-## AuthServerOAuth2Client
+## `new AuthClient(config)`
 
-### Constructor
+Checks the config with `AuthClientConfigSchema`, and throws if it's wrong. Nothing is sent until `start()`.
 
-```javascript
-new AuthServerOAuth2Client(config);
-```
+| Field | What it is |
+|---|---|
+| `clientId` | The client's id on the auth server. |
+| `authServerUrl` | The auth server's base address. |
+| `redirectUri` | Where the login page returns to after a redirect sign-in. |
+| `popupRedirectUri` | Where the login page returns to inside the sign-in popup. |
+| `scope` | The scopes to ask for, such as `"openid email profile"`. |
 
-#### Configuration
+All addresses must be absolute. Both return addresses must be registered for the client on the auth server.
 
-```javascript
-const authClient = new AuthServerOAuth2Client({
-  authServerUrl: "http://auth.telicent.localhost",
-  clientId: "spa-client",
-  redirectUri: "http://demo.telicent.localhost/callback.html",
-  scope: "openid profile message.read message.write",
-  apiUrl: "http://api.telicent.localhost",
-});
-```
+## Starting and signing in
 
-## Core Methods
+### `start(): Promise<void>`
 
-### `login()`
+Call it once on page load, before showing the app. Calling it again returns the same promise.
 
-Initiates OAuth2 authorization flow with PKCE and nonce.
+- **Already logged in:** the status becomes `signedIn`.
+- **Not logged in:** redirects to the login page. The promise doesn't settle before the page leaves.
+- **Back from the login page:** swaps the code for a token. Then it puts the address back to the page the user asked for, without a reload.
+- **Inside the sign-in popup:** passes the result to the window that opened it.
+- **Auth server unreachable, or login refused:** the status becomes `signedOut`, and `error` says why.
 
-```javascript
-authClient.login(); // Redirects to authorization server
-```
+### `signInWithRedirect(): Promise<void>`
 
-### `handleCallback()`
+Goes to the login page and comes back to the current page. Use it for a "Sign in" button on the signed-out screen. If the browser blocks sessionStorage, it doesn't go: the status becomes `signedOut` with error code `storageBlocked`.
 
-Processes OAuth callback and creates session with ID token validation.
+### `signInWithPopup(): Promise<UserInfo>`
 
-**Returns:** `Promise<Object>` - Session data
+Opens the login page in a popup. Use it when the session has expired, so the page and its work stay put. A second call while the popup is open returns the same promise.
 
-```javascript
-authClient
-  .handleCallback()
-  .then((sessionData) => {
-    console.log("Session ID:", sessionData.session_id);
-    window.location.href = "/dashboard.html";
-  })
-  .catch((error) => {
-    console.error("Authentication failed:", error);
-  });
-```
+It resolves with the signed-in user. It rejects with an `AuthSignInError`:
 
-### `isAuthenticated()`
+| `code` | What happens to waiting requests |
+|---|---|
+| `popupBlocked` | They keep waiting, so the user can try again. |
+| `popupClosed` | Cancelled, with reason `signInCancelled`. |
+| Anything else | Cancelled, with reason `signedOut`. The status becomes `signedOut`. |
 
-Checks session validity with auth server.
+### `signOut(): Promise<void>`
 
-**Returns:** `Promise<boolean>`
+Ends the session on the auth server. Then it signs out this tab and every same-site tab. It signs out locally even if the server can't be reached. If the server names an outside login provider's logout page, it goes there last.
 
-```javascript
-authClient.isAuthenticated().then((isAuth) => {
-  if (isAuth) {
-    showDashboard();
-  } else {
-    showLogin();
-  }
-});
-```
+## Sending requests
 
-### `getUserInfo()`
+### `fetch(input, init?): Promise<Response>`
 
-Gets user information from cached ID token (synchronous, no API call).
+Works like the global `fetch`, and adds the login.
 
-**Returns:** `Object | null` - User information
+- **Same-site:** sends the cookie, and adds `X-XSRF-TOKEN` from the `XSRF-TOKEN` cookie when it exists.
+- **Cross-site:** adds `Authorization: Bearer <token>`.
 
-```javascript
-const userInfo = authClient.getUserInfo();
-if (userInfo) {
-  console.log("Name:", userInfo.name);
-  console.log("Email:", userInfo.email);
-  console.log("Roles:", userInfo.roles);
+A 401 makes the status `expired`, and the request waits with no time limit:
+- **The same user signs back in:** it's resent once. A second 401 is returned to the caller.
+- **A different user signs in, or the user signs out:** it rejects with an `AuthCancelledError`.
+
+It's an arrow function, so it can be passed on its own. For example, `new RdfService(..., { fetch: authClient.fetch })`.
+
+### `attachTo(instance): () => void`
+
+Adds the same login headers and 401 handling to an axios instance. It returns a function that takes them off again. Attaching the same instance twice does nothing more. Only the parts of axios in `AxiosLikeInstance` are used, so axios isn't a dependency.
+
+## Reading state
+
+### `getState(): AuthState`
+
+```ts
+interface AuthState {
+  status: "loading" | "signedIn" | "expired" | "signedOut";
+  user: UserInfo | null;
+  mode: "sameSite" | "crossSite" | null;
+  error: AuthSignInError | null;
 }
 ```
 
-### `getUserInfoFromAPI()`
+It returns the same object until something changes, so it works with React's `useSyncExternalStore`. All public methods are bound, so they can be passed on their own.
 
-Fetches fresh user information from OAuth2 userinfo endpoint.
+### `getUserInfo(): UserInfo | null`
 
-**Returns:** `Promise<Object>` - Fresh user data
+The signed-in user, or `null`. It's the same as `getState().user`.
 
-```javascript
-authClient
-  .getUserInfoFromAPI()
-  .then((userInfo) => {
-    console.log("Fresh user data:", userInfo);
-    console.log("Source:", userInfo.source); // 'oauth2_userinfo_api'
-  })
-  .catch((error) => {
-    console.error("Failed to get fresh user info:", error);
-  });
-```
+### `subscribe(listener): () => void`
 
-### `makeAuthenticatedRequest(url, options)`
+Calls `listener` after every state change. Returns a function that stops it.
 
-Makes authenticated HTTP requests with automatic credential handling.
+### `on(name, handler): () => void`
 
-**Parameters:**
+Calls `handler` when an event happens. Returns a function that stops it.
 
-- `url` (string): Target URL
-- `options` (Object): Fetch options
+| Event | When | The app should |
+|---|---|---|
+| `userChanged` | A different user signed in, in this tab or another. | Clear its cached data and go to its home page. |
+| `resumed` | The same user signed back in after `expired`. | Nothing. The waiting requests were already resent. |
+| `signedOut` | Signed out, with `source` set to `"thisTab"` or `"otherTab"`. | Clear its cached data and show the signed-out screen. |
 
-**Returns:** `Promise<Response>`
+### `dispose(): void`
 
-**Behavior:**
+Stops listening to the page and other tabs, cancels waiting requests with reason `signedOut`, and drops all listeners. Use it in tests, or when the app unmounts. A later `start()` listens again and reuses the first session check, so React StrictMode's double mount in development is fine.
 
-- All requests use domain cookies with `credentials: 'include'`
+## Errors
 
-```javascript
-// All requests use domain cookies automatically
-const authResponse = await authClient.makeAuthenticatedRequest(
-  "http://auth.telicent.localhost/oauth2/userinfo"
-);
+- **`AuthCancelledError`:** a waiting request was cancelled. `code` is `"cancelled"`. `reason` is `userChanged`, `signedOut` or `signInCancelled`.
+- **`AuthSignInError`:** sign-in failed. `code` is `popupBlocked`, `popupClosed`, `accountInactive`, `consentRequired`, `exchangeFailed`, `network` or `storageBlocked`. `serverError` is the auth server's own error word, such as `access_denied`, or `null` when the failure happened before the server answered. The message includes both.
+- **`isAuthCancelledError(value)` and `isAuthSignInError(value)`:** type guards. They also work across two copies of the library, where `instanceof` doesn't.
 
-const apiResponse = await authClient.makeAuthenticatedRequest(
-  "http://api.telicent.localhost/protected/data",
-  {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ data: "example" }),
-  }
-);
-```
+## Other exports
 
-### `validateIdToken(idToken)`
-
-Validates ID token with comprehensive security checks.
-
-**Parameters:**
-
-- `idToken` (string): JWT ID token
-
-**Returns:** `boolean`
-
-**Validates:**
-
-- Nonce against stored value
-- Audience (client ID)
-- Token expiration
-- Issued-at time (max 5 minutes old)
-
-```javascript
-const idToken = authClient.getRawIdToken();
-if (idToken && authClient.validateIdToken(idToken)) {
-  console.log("Token is valid and secure");
-}
-```
-
-### `getRawIdToken()`
-
-Gets raw JWT ID token string from storage.
-
-**Returns:** `string | null`
-
-```javascript
-const rawToken = authClient.getRawIdToken();
-if (rawToken) {
-  console.log("Raw JWT:", rawToken);
-}
-```
-
-### `logout()`
-
-Destroys session and cleans up storage.
-
-**Returns:** `Promise<void>`
-
-```javascript
-authClient.logout().then(() => {
-  console.log("Logged out successfully");
-  window.location.href = "/";
-});
-```
-
-## Utility Methods
-
-### `generateNonce()`
-
-Generates cryptographically secure nonce for ID token binding.
-
-**Returns:** `string`
-
-### `generateState()`
-
-Generates random state parameter for CSRF protection.
-
-**Returns:** `string`
-
-### `generateCodeVerifier()`
-
-Generates PKCE code verifier.
-
-**Returns:** `string`
-
-### `generateCodeChallenge(verifier)`
-
-Generates PKCE code challenge from verifier.
-
-**Parameters:**
-
-- `verifier` (string): Code verifier
-
-**Returns:** `Promise<string>`
-
-### `decodeJWT(token)`
-
-Decodes JWT token payload (client-side, no signature verification).
-
-**Parameters:**
-
-- `token` (string): JWT token
-
-**Returns:** `Object | null`
-
-## Error Handling
-
-Common error scenarios and handling:
-
-```javascript
-try {
-  await authClient.handleCallback();
-} catch (error) {
-  switch (error.message) {
-    case "Nonce validation failed":
-      // Security issue - redirect to login
-      break;
-    case "Session expired":
-      // Re-authenticate user
-      break;
-    case "Invalid state parameter":
-      // CSRF attack attempt
-      break;
-    default:
-      console.error("Authentication error:", error);
-  }
-}
-```
-
-## Storage Management
-
-The client uses minimal `sessionStorage` for authentication:
-
-- `auth_id_token`: Validated ID token for offline user info access
-- `oauth_state`: Temporary OAuth state (cleared after use)
-- `oauth_nonce`: Temporary nonce (cleared after validation)
-- `oauth_code_verifier`: Temporary PKCE verifier (cleared after use)
-
-Session authentication is handled entirely via secure domain cookies.
-
-## Security Features
-
-- **PKCE**: Authorization code flow with Proof Key for Code Exchange
-- **Nonce Validation**: ID token replay attack prevention
-- **State Parameter**: CSRF protection
-- **Token Validation**: Comprehensive ID token security checks
-- **Secure Storage**: SessionStorage automatically cleared on tab close
-- **Cross-Domain Authentication**: Proper CORS handling with credentials
-
----
-
-For implementation examples, see [README.md](README.md) and [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md).
+- **`GetUserInfoSchema` and `UserInfo`:** the user, read from the auth server's id token.
+- **`AuthClientConfigSchema` and `AuthClientConfig`:** the constructor config.
+- **`AUTH_CHANNEL_NAME`:** the tab-message channel, `"telicent-auth-v3"`. It differs from 2.x's `"auth-events"`, so old and new apps don't talk over each other.
+- **Types:** `AuthStatus`, `AuthMode`, `AuthState`, `AuthEventMap`, `AxiosLikeInstance` and `AxiosLikeInterceptorManager`.
