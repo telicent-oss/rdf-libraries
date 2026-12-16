@@ -80,7 +80,7 @@ interface AuthState {
 }
 ```
 
-It returns the same object until something changes, so it works with React's `useSyncExternalStore`.
+It returns the same object until something changes, so it works with React's `useSyncExternalStore`. All public methods are bound, so they can be passed on their own.
 
 ### `getUserInfo(): UserInfo | null`
 

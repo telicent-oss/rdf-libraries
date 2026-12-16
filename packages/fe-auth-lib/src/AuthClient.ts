@@ -220,6 +220,17 @@ export class AuthClient {
       mode: null,
       error: null,
     });
+    // Bound, so each can be passed on its own, as useSyncExternalStore does
+    // with subscribe and getState.
+    this.start = this.start.bind(this);
+    this.signInWithRedirect = this.signInWithRedirect.bind(this);
+    this.signInWithPopup = this.signInWithPopup.bind(this);
+    this.signOut = this.signOut.bind(this);
+    this.getState = this.getState.bind(this);
+    this.getUserInfo = this.getUserInfo.bind(this);
+    this.subscribe = this.subscribe.bind(this);
+    this.on = this.on.bind(this) as typeof this.on;
+    this.dispose = this.dispose.bind(this);
   }
 
   start(): Promise<void> {
