@@ -125,6 +125,9 @@ const toHeaderRecord = (headers?: HeadersInit): Record<string, string> => {
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+// How far ahead of this machine's clock a token's issue time may be.
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+
 // A request that got a 401, held until the user signs back in.
 interface WaitingRequest {
   resend: () => void;
@@ -355,8 +358,9 @@ export class AuthClient {
 
     // The user each request was sent as. Only requests seen here are held.
     const sentAs = new WeakMap<object, string | undefined>();
-    // Requests already resent once. A second 401 goes back to the caller.
-    const resent = new WeakSet<object>();
+    // Marks a request already resent once, so a second 401 goes back to the
+    // caller. A flag, not a set, because axios copies the config on resend.
+    const RESENT = "telicentAuthResent";
 
     const requestId = instance.interceptors.request.use((config) => {
       const target = config as AxiosLikeRequestConfig;
@@ -373,7 +377,7 @@ export class AuthClient {
         const failed = readAxiosError(error);
         if (!failed || failed.status !== 401) throw error;
         const { config } = failed;
-        if (!sentAs.has(config) || resent.has(config)) throw error;
+        if (!sentAs.has(config) || RESENT in config) throw error;
         const { status, user } = this.#state;
         if (status !== "signedIn" && status !== "expired") throw error;
         // The 401 was for the old user's session, so the new one isn't expired.
@@ -385,9 +389,10 @@ export class AuthClient {
         return new Promise<R>((resolve, reject) => {
           this.#waiting.push({
             resend: () => {
-              resent.add(config);
               // Only configs from this instance's interceptor are in sentAs.
-              instance.request(config as C).then(resolve, reject);
+              instance
+                .request({ ...config, [RESENT]: true } as C)
+                .then(resolve, reject);
             },
             cancel: reject,
           });
@@ -438,12 +443,12 @@ export class AuthClient {
     const params = new URL(window.location.href).searchParams;
     const error = params.get("error");
     if (error) {
-      this.#failRedirect(toSignInErrorCode(error));
+      this.#failRedirect(toSignInErrorCode(error), pending.returnTo);
       return;
     }
     const code = params.get("code");
     if (!code) {
-      this.#failRedirect("exchangeFailed");
+      this.#failRedirect("exchangeFailed", pending.returnTo);
       return;
     }
 
@@ -454,7 +459,7 @@ export class AuthClient {
       pending.nonce
     );
     if (typeof result === "string") {
-      this.#failRedirect(result);
+      this.#failRedirect(result, pending.returnTo);
       return;
     }
 
@@ -588,6 +593,7 @@ export class AuthClient {
       this.#cancelWaiting("signedOut");
       this.#sessionToken = null;
       this.#setState({ status: "signedOut", user: null, mode: null, error });
+      this.#emit("signedOut", { source: "thisTab" });
     }
     throw error;
   }
@@ -786,7 +792,7 @@ export class AuthClient {
       user.nonce === nonce &&
       user.aud === this.#config.clientId &&
       user.exp * 1000 > now &&
-      user.iat * 1000 <= now
+      user.iat * 1000 <= now + CLOCK_SKEW_MS
     );
   }
 
@@ -799,9 +805,10 @@ export class AuthClient {
     });
   }
 
-  // A failed return from the login page. Clears the code from the address.
-  #failRedirect(code: AuthSignInErrorCode): void {
-    window.history.replaceState(null, "", "/");
+  // A failed return from the login page. Clears the code from the address
+  // and goes back to the page the user asked for.
+  #failRedirect(code: AuthSignInErrorCode, returnTo: string): void {
+    window.history.replaceState(null, "", toSameOriginPath(returnTo));
     this.#failSignIn(code);
   }
 

@@ -52,7 +52,7 @@ describe("failure path - AuthClient return from login", () => {
     expect(state).toMatchObject({ status: "signedOut", user: null, mode: null });
     expect(state.error).toBeInstanceOf(AuthSignInError);
     expect(state.error).toMatchObject({ code });
-    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/");
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/search");
     expect(window.location.assign).not.toHaveBeenCalled();
     expect(window.location.replace).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(PENDING_SIGN_IN_KEY)).toBeNull();
@@ -148,6 +148,34 @@ describe("failure path - AuthClient return from login", () => {
     await client.start();
 
     expectFailedReturn(client, "exchangeFailed");
+  });
+
+  it("goes back to the page asked for, with its query", async () => {
+    setWindowLocation(
+      `${TEST_APP_ORIGIN}/search/callback?error=access_denied&state=the-state`
+    );
+    sessionStorage.setItem(
+      PENDING_SIGN_IN_KEY,
+      JSON.stringify({
+        state: "the-state",
+        nonce: "the-nonce",
+        codeVerifier: "the-verifier",
+        redirectUri: `${TEST_APP_ORIGIN}/search/callback`,
+        returnTo: `${TEST_APP_ORIGIN}/search/?q=paris`,
+      })
+    );
+    mockFetchRoutes({});
+    const client = new AuthClient(
+      createConfig({ redirectUri: `${TEST_APP_ORIGIN}/search/callback` })
+    );
+
+    await client.start();
+
+    expect(client.getState()).toMatchObject({
+      status: "signedOut",
+      error: { code: "accountInactive" },
+    });
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "/search/?q=paris");
   });
 
   it("treats a state mismatch as a plain page load", async () => {

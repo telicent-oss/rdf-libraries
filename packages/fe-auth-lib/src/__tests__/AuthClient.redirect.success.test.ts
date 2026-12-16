@@ -116,6 +116,23 @@ describe("happy path - AuthClient return from login", () => {
     expect(window.location.assign).not.toHaveBeenCalled();
   });
 
+  it("accepts a token issued a little ahead of this clock", async () => {
+    savePendingSignIn();
+    const now = Math.floor(Date.now() / 1000);
+    mockFetchRoutes({
+      "POST /oauth2/token": jsonResponse({
+        id_token: buildIdToken({ nonce: "the-nonce", iat: now + 30 }),
+        sessionToken: "session-1",
+      }),
+      "GET /session/check": jsonResponse({ id_token: buildIdToken() }),
+    });
+    const client = new AuthClient(createConfig());
+
+    await client.start();
+
+    expect(client.getState()).toMatchObject({ status: "signedIn", error: null });
+  });
+
   it("goes to / when the saved page is on another origin", async () => {
     savePendingSignIn("https://evil.example/steal");
     mockFetchRoutes({

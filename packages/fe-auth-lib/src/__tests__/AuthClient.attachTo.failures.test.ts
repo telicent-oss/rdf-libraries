@@ -1,3 +1,5 @@
+import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
+
 import { AuthClient } from "../AuthClient";
 import { AUTH_CHANNEL_NAME } from "../constants";
 import { AuthCancelledError } from "../errors";
@@ -70,6 +72,32 @@ describe("failure path - AuthClient attachTo", () => {
 
     expect(await held).toMatchObject({ response: { status: 401 } });
     expect(axios.adapter).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns a second 401 to the caller with real axios", async () => {
+    // Real axios copies the config on request(), so the resend must be
+    // marked on the config, not matched by object identity.
+    const client = await signInSameSite();
+    const adapter = jest.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError("Unauthorized", "ERR_BAD_REQUEST", config, null, {
+        status: 401,
+        statusText: "",
+        data: null,
+        headers: {},
+        config,
+      });
+    });
+    const instance = axios.create({ adapter });
+    client.attachTo(instance);
+    const held = instance.get("/api/x").catch((error: unknown) => error);
+    await flushPromises();
+    expect(client.getState().status).toBe("expired");
+
+    await postFromOtherTab({ type: "signedIn", user: buildUser() });
+
+    expect(await held).toMatchObject({ response: { status: 401 } });
+    expect(adapter).toHaveBeenCalledTimes(2);
+    expect(client.getState().status).toBe("signedIn");
   });
 
   it("passes other errors straight through", async () => {

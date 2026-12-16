@@ -170,4 +170,25 @@ describe("failure path - AuthClient sign-in popup", () => {
       error: { code: "network" },
     });
   });
+
+  it("tells listeners signedOut when the token swap fails", async () => {
+    const { client, held } = await startExpired({
+      "POST /oauth2/token": jsonResponse({ error: "invalid_grant" }, 400),
+    });
+    const signedOut = jest.fn();
+    client.on("signedOut", signedOut);
+    const popup = fakePopup();
+    const signIn = client.signInWithPopup();
+    await flushPromises();
+
+    returnFromPopupLogin(
+      popup,
+      `?code=the-code&state=${popupSignInValues().state}`
+    );
+
+    await expect(signIn).rejects.toMatchObject({ code: "exchangeFailed" });
+    expect(await held).toMatchObject({ reason: "signedOut" });
+    expect(signedOut).toHaveBeenCalledTimes(1);
+    expect(signedOut).toHaveBeenCalledWith({ source: "thisTab" });
+  });
 });
