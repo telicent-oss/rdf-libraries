@@ -1,14 +1,12 @@
-import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
-
 import { AuthClient } from "../AuthClient";
 import { AUTH_CHANNEL_NAME } from "../constants";
 import { AuthCancelledError } from "../errors";
 import {
-  FakeAxios,
   FakeBroadcastChannel,
   TEST_APP_ORIGIN,
   buildIdToken,
   buildUser,
+  createAxios,
   createConfig,
   flushPromises,
   installFakeBroadcastChannel,
@@ -46,10 +44,10 @@ describe("failure path - AuthClient attachTo", () => {
 
   it("cancels a held request when a different user signs in", async () => {
     const client = await signInSameSite();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
-    axios.adapter.mockReturnValueOnce(401);
-    const held = axios.request({ url: "/api/x" }).catch((error: unknown) => error);
+    const { instance, adapter } = createAxios();
+    client.attachTo(instance);
+    adapter.mockReturnValueOnce(401);
+    const held = instance.get("/api/x").catch((error: unknown) => error);
     await flushPromises();
 
     await postFromOtherTab({ type: "signedIn", user: buildUser({ sub: "user-2" }) });
@@ -57,38 +55,16 @@ describe("failure path - AuthClient attachTo", () => {
     const error = await held;
     expect(error).toBeInstanceOf(AuthCancelledError);
     expect(error).toMatchObject({ reason: "userChanged" });
-    expect(axios.adapter).toHaveBeenCalledTimes(1);
+    expect(adapter).toHaveBeenCalledTimes(1);
   });
 
   it("returns a second 401 to the caller", async () => {
+    // Axios copies the config on request(), so the resend must be marked on
+    // the config, not matched by object identity.
     const client = await signInSameSite();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
-    axios.adapter.mockReturnValue(401);
-    const held = axios.request({ url: "/api/x" }).catch((error: unknown) => error);
-    await flushPromises();
-
-    await postFromOtherTab({ type: "signedIn", user: buildUser() });
-
-    expect(await held).toMatchObject({ response: { status: 401 } });
-    expect(axios.adapter).toHaveBeenCalledTimes(2);
-  });
-
-  it("returns a second 401 to the caller with real axios", async () => {
-    // Real axios copies the config on request(), so the resend must be
-    // marked on the config, not matched by object identity.
-    const client = await signInSameSite();
-    const adapter = jest.fn(async (config: InternalAxiosRequestConfig) => {
-      throw new AxiosError("Unauthorized", "ERR_BAD_REQUEST", config, null, {
-        status: 401,
-        statusText: "",
-        data: null,
-        headers: {},
-        config,
-      });
-    });
-    const instance = axios.create({ adapter });
+    const { instance, adapter } = createAxios();
     client.attachTo(instance);
+    adapter.mockReturnValue(401);
     const held = instance.get("/api/x").catch((error: unknown) => error);
     await flushPromises();
     expect(client.getState().status).toBe("expired");
@@ -102,11 +78,11 @@ describe("failure path - AuthClient attachTo", () => {
 
   it("passes other errors straight through", async () => {
     const client = await signInSameSite();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
-    axios.adapter.mockReturnValue(500);
+    const { instance, adapter } = createAxios();
+    client.attachTo(instance);
+    adapter.mockReturnValue(500);
 
-    await expect(axios.request({ url: "/api/x" })).rejects.toMatchObject({
+    await expect(instance.get("/api/x")).rejects.toMatchObject({
       response: { status: 500 },
     });
     expect(client.getState().status).toBe("signedIn");
@@ -116,11 +92,11 @@ describe("failure path - AuthClient attachTo", () => {
     const client = await signInSameSite();
     mockFetchRoutes({ "POST /session/logout": jsonResponse(undefined, 204) });
     await client.signOut();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
-    axios.adapter.mockReturnValue(401);
+    const { instance, adapter } = createAxios();
+    client.attachTo(instance);
+    adapter.mockReturnValue(401);
 
-    await expect(axios.request({ url: "/api/x" })).rejects.toMatchObject({
+    await expect(instance.get("/api/x")).rejects.toMatchObject({
       response: { status: 401 },
     });
     expect(client.getState().status).toBe("signedOut");
@@ -128,13 +104,15 @@ describe("failure path - AuthClient attachTo", () => {
 
   it("passes through an error with no response", async () => {
     const client = await signInSameSite();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
+    const { instance } = createAxios();
     const networkError = new Error("Network Error");
-    axios.interceptors.request.use(() => {
+    // Axios runs request interceptors newest first, so adding this before
+    // attachTo makes it fail after the login headers were added.
+    instance.interceptors.request.use(() => {
       throw networkError;
     });
+    client.attachTo(instance);
 
-    await expect(axios.request({ url: "/api/x" })).rejects.toBe(networkError);
+    await expect(instance.get("/api/x")).rejects.toBe(networkError);
   });
 });

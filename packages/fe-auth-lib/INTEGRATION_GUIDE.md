@@ -63,7 +63,7 @@ await authClient.start();
 | `clearLocalStorage()`, `startPopupFlow()`, `finishPopupFlow()` | Removed. |
 | `"auth-events"` channel | `AUTH_CHANNEL_NAME`, `"telicent-auth-v3"` |
 
-`GetUserInfoSchema` and `UserInfo` are unchanged, and can still be imported from `@telicent-oss/fe-auth-lib/schemas`.
+`GetUserInfoSchema` and `UserInfo` are unchanged. Import them from `@telicent-oss/fe-auth-lib`. The `/schemas` path is gone, because it published five internal schemas as well.
 
 ## How do I run an app locally on the same site?
 

@@ -12,13 +12,9 @@ export default defineConfig({
   build: {
     minify: false,
     lib: {
-      entry: {
-        index: resolve(__dirname, "./src/index.ts"),
-        schemas: resolve(__dirname, "./src/schemas.ts"),
-      },
+      entry: resolve(__dirname, "./src/index.ts"),
       formats: ["es", "cjs"],
-      fileName: (format, entryName) =>
-        `${entryName}.${format === "es" ? "mjs" : "cjs"}`,
+      fileName: (format) => `index.${format === "es" ? "mjs" : "cjs"}`,
     },
     rollupOptions: {
       external: [/^zod/],

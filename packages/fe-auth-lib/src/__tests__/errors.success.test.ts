@@ -30,13 +30,29 @@ describe("happy path - auth errors", () => {
     expect({
       name: error.name,
       code: error.code,
+      serverError: error.serverError,
       message: error.message,
       isError: error instanceof Error,
     }).toEqual({
       name: "AuthSignInError",
       code: "popupBlocked",
+      serverError: null,
       message: "Sign in failed: popupBlocked",
       isError: true,
+    });
+  });
+
+  it("keeps the auth server's error word on AuthSignInError", () => {
+    const error = new AuthSignInError("accountInactive", "access_denied");
+
+    expect({
+      code: error.code,
+      serverError: error.serverError,
+      message: error.message,
+    }).toEqual({
+      code: "accountInactive",
+      serverError: "access_denied",
+      message: "Sign in failed: accountInactive (access_denied)",
     });
   });
 
@@ -54,6 +70,7 @@ describe("happy path - auth errors", () => {
     "consentRequired",
     "exchangeFailed",
     "network",
+    "storageBlocked",
   ] as const)("accepts an AuthSignInError with code %s", (code) => {
     expect(isAuthSignInError(new AuthSignInError(code))).toBe(true);
     expect(isAuthSignInError({ name: "AuthSignInError", code })).toBe(true);

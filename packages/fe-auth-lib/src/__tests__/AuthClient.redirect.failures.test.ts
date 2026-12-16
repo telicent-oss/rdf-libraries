@@ -46,12 +46,13 @@ describe("failure path - AuthClient return from login", () => {
   // Signed out, code cleared from the address, no redirect, record gone.
   const expectFailedReturn = (
     client: AuthClient,
-    code: AuthSignInErrorCode
+    code: AuthSignInErrorCode,
+    serverError: string | null = null
   ) => {
     const state = client.getState();
     expect(state).toMatchObject({ status: "signedOut", user: null, mode: null });
     expect(state.error).toBeInstanceOf(AuthSignInError);
-    expect(state.error).toMatchObject({ code });
+    expect(state.error).toMatchObject({ code, serverError });
     expect(replaceState).toHaveBeenLastCalledWith(null, "", "/search");
     expect(window.location.assign).not.toHaveBeenCalled();
     expect(window.location.replace).not.toHaveBeenCalled();
@@ -71,22 +72,22 @@ describe("failure path - AuthClient return from login", () => {
     await client.start();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expectFailedReturn(client, code);
+    expectFailedReturn(client, code, error);
   });
 
-  it.each<[string, Response, AuthSignInErrorCode]>([
-    ["consent_required", jsonResponse({ error: "consent_required" }, 400), "consentRequired"],
-    ["access_denied", jsonResponse({ error: "access_denied" }, 400), "accountInactive"],
-    ["invalid_grant", jsonResponse({ error: "invalid_grant" }, 400), "exchangeFailed"],
-    ["a 500 with no error", jsonResponse({}, 500), "exchangeFailed"],
-  ])("shows a token swap failing with %s", async (_label, response, code) => {
+  it.each<[string, Response, AuthSignInErrorCode, string | null]>([
+    ["consent_required", jsonResponse({ error: "consent_required" }, 400), "consentRequired", "consent_required"],
+    ["access_denied", jsonResponse({ error: "access_denied" }, 400), "accountInactive", "access_denied"],
+    ["invalid_grant", jsonResponse({ error: "invalid_grant" }, 400), "exchangeFailed", "invalid_grant"],
+    ["a 500 with no error", jsonResponse({}, 500), "exchangeFailed", null],
+  ])("shows a token swap failing with %s", async (_label, response, code, serverError) => {
     savePendingSignIn();
     mockFetchRoutes({ "POST /oauth2/token": response });
     const client = new AuthClient(createConfig());
 
     await client.start();
 
-    expectFailedReturn(client, code);
+    expectFailedReturn(client, code, serverError);
   });
 
   it("shows network when the token swap can't connect", async () => {

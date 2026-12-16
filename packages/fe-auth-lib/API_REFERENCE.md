@@ -30,7 +30,7 @@ Call it once on page load, before showing the app. Calling it again returns the 
 
 ### `signInWithRedirect(): Promise<void>`
 
-Goes to the login page and comes back to the current page. Use it for a "Sign in" button on the signed-out screen.
+Goes to the login page and comes back to the current page. Use it for a "Sign in" button on the signed-out screen. If the browser blocks sessionStorage, it doesn't go: the status becomes `signedOut` with error code `storageBlocked`.
 
 ### `signInWithPopup(): Promise<UserInfo>`
 
@@ -107,7 +107,7 @@ Stops listening to the page and other tabs, cancels waiting requests with reason
 ## Errors
 
 - **`AuthCancelledError`:** a waiting request was cancelled. `code` is `"cancelled"`. `reason` is `userChanged`, `signedOut` or `signInCancelled`.
-- **`AuthSignInError`:** sign-in failed. `code` is `popupBlocked`, `popupClosed`, `accountInactive`, `consentRequired`, `exchangeFailed` or `network`.
+- **`AuthSignInError`:** sign-in failed. `code` is `popupBlocked`, `popupClosed`, `accountInactive`, `consentRequired`, `exchangeFailed`, `network` or `storageBlocked`. `serverError` is the auth server's own error word, such as `access_denied`, or `null` when the failure happened before the server answered. The message includes both.
 - **`isAuthCancelledError(value)` and `isAuthSignInError(value)`:** type guards. They also work across two copies of the library, where `instanceof` doesn't.
 
 ## Other exports

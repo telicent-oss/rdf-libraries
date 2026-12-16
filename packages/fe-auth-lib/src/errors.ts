@@ -6,6 +6,7 @@ export const AUTH_SIGN_IN_ERROR_CODES = [
   "consentRequired",
   "exchangeFailed",
   "network",
+  "storageBlocked",
 ] as const;
 
 export type AuthSignInErrorCode = (typeof AUTH_SIGN_IN_ERROR_CODES)[number];
@@ -23,9 +24,16 @@ export class AuthCancelledError extends Error {
 
 export class AuthSignInError extends Error {
   readonly code: AuthSignInErrorCode;
-  constructor(code: AuthSignInErrorCode) {
-    super(`Sign in failed: ${code}`);
+  // The auth server's own error word, such as "access_denied", when it sent one.
+  readonly serverError: string | null;
+  constructor(code: AuthSignInErrorCode, serverError: string | null = null) {
+    super(
+      serverError
+        ? `Sign in failed: ${code} (${serverError})`
+        : `Sign in failed: ${code}`
+    );
     this.code = code;
+    this.serverError = serverError;
   }
 
   readonly name = "AuthSignInError" as const;

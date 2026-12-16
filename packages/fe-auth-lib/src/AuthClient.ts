@@ -3,7 +3,6 @@ import {
   AuthCancelledError,
   AuthSignInError,
   type AuthCancelReason,
-  type AuthSignInErrorCode,
 } from "./errors";
 import { decodeIdToken } from "./jwt";
 import { createCodeChallenge, randomString } from "./pkce";
@@ -43,17 +42,47 @@ const LEGACY_STORAGE_KEYS = [
   "oauth_redirect_uri",
 ];
 
-const removeLegacyStorage = (): void => {
-  LEGACY_STORAGE_KEYS.forEach((key) => {
-    sessionStorage.removeItem(key);
-  });
+// Some browsers throw on any sessionStorage access when site data is
+// blocked, such as Safari in private browsing. Reads then give nothing,
+// writes say no, and removes do nothing.
+const readStorage = (key: string): string | null => {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
 };
 
-// Turns the auth server's error word into our error code.
-const toSignInErrorCode = (error: string | null): AuthSignInErrorCode => {
-  if (error === "consent_required") return "consentRequired";
-  if (error === "access_denied") return "accountInactive";
-  return "exchangeFailed";
+const writeStorage = (key: string, value: string): boolean => {
+  try {
+    sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const removeStorage = (key: string): void => {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // Nothing is stored if storage is off.
+  }
+};
+
+const removeLegacyStorage = (): void => {
+  LEGACY_STORAGE_KEYS.forEach(removeStorage);
+};
+
+// Turns the auth server's error word into our error, keeping the word.
+const toSignInError = (serverError: string | null): AuthSignInError => {
+  if (serverError === "consent_required") {
+    return new AuthSignInError("consentRequired", serverError);
+  }
+  if (serverError === "access_denied") {
+    return new AuthSignInError("accountInactive", serverError);
+  }
+  return new AuthSignInError("exchangeFailed", serverError);
 };
 
 // The path to go back to after sign-in. Anything off this origin becomes "/".
@@ -229,7 +258,7 @@ export class AuthClient {
     try {
       response = await this.#fetchSessionCheck();
     } catch {
-      this.#failSignIn("network");
+      this.#failSignIn(new AuthSignInError("network"));
       return;
     }
 
@@ -241,12 +270,15 @@ export class AuthClient {
     }
   }
 
+  // Goes to the login page. The return is matched to this tab through
+  // sessionStorage, so if that can't be written the sign-in fails here
+  // instead of looping through the login page.
   async signInWithRedirect(): Promise<void> {
     const { redirectUri } = this.#config;
     const { state, nonce, codeVerifier, url } =
       await this.#prepareSignIn(redirectUri);
 
-    sessionStorage.setItem(
+    const saved = writeStorage(
       PENDING_SIGN_IN_KEY,
       JSON.stringify({
         state,
@@ -256,6 +288,10 @@ export class AuthClient {
         returnTo: window.location.href,
       })
     );
+    if (!saved) {
+      this.#failSignIn(new AuthSignInError("storageBlocked"));
+      return;
+    }
     window.location.assign(url);
   }
 
@@ -443,12 +479,12 @@ export class AuthClient {
     const params = new URL(window.location.href).searchParams;
     const error = params.get("error");
     if (error) {
-      this.#failRedirect(toSignInErrorCode(error), pending.returnTo);
+      this.#failRedirect(toSignInError(error), pending.returnTo);
       return;
     }
     const code = params.get("code");
     if (!code) {
-      this.#failRedirect("exchangeFailed", pending.returnTo);
+      this.#failRedirect(new AuthSignInError("exchangeFailed"), pending.returnTo);
       return;
     }
 
@@ -458,7 +494,7 @@ export class AuthClient {
       pending.codeVerifier,
       pending.nonce
     );
-    if (typeof result === "string") {
+    if (result instanceof AuthSignInError) {
       this.#failRedirect(result, pending.returnTo);
       return;
     }
@@ -469,13 +505,13 @@ export class AuthClient {
 
   // Swaps a code for tokens and checks them. Then asks "am I logged in?" once
   // more with the cookie only. A yes means same-site, so the token is dropped.
-  // Returns an error code if any step fails.
+  // Returns the error if any step fails.
   async #exchangeCode(
     code: string,
     redirectUri: string,
     codeVerifier: string,
     nonce: string
-  ): Promise<SignInResult | AuthSignInErrorCode> {
+  ): Promise<SignInResult | AuthSignInError> {
     let response: Response;
     try {
       response = await fetch(`${this.#config.authServerUrl}/oauth2/token`, {
@@ -494,30 +530,30 @@ export class AuthClient {
         }),
       });
     } catch {
-      return "network";
+      return new AuthSignInError("network");
     }
 
     if (!response.ok) {
-      return toSignInErrorCode(await readOAuthError(response));
+      return toSignInError(await readOAuthError(response));
     }
 
     const tokens = await this.#readTokens(response);
     const user = tokens ? decodeIdToken(tokens.id_token) : null;
     if (!tokens || !user || !this.#isValidIdToken(user, nonce)) {
-      return "exchangeFailed";
+      return new AuthSignInError("exchangeFailed");
     }
 
     let check: Response;
     try {
       check = await this.#fetchSessionCheck();
     } catch {
-      return "network";
+      return new AuthSignInError("network");
     }
 
     if (await this.#readUser(check)) {
       return { user, mode: "sameSite", sessionToken: null };
     }
-    if (!tokens.sessionToken) return "exchangeFailed";
+    if (!tokens.sessionToken) return new AuthSignInError("exchangeFailed");
     return { user, mode: "crossSite", sessionToken: tokens.sessionToken };
   }
 
@@ -531,7 +567,7 @@ export class AuthClient {
     // posts back to the window that opened it, so listen there too.
     const host = window.top || window;
     const popup = host.open(url, "telicent-auth", "width=500,height=650");
-    if (!popup) return this.#failPopup("popupBlocked");
+    if (!popup) return this.#failPopup(new AuthSignInError("popupBlocked"));
 
     // The popup's address after login, or null if the user closed it.
     const search = await new Promise<string | null>((resolve) => {
@@ -560,14 +596,14 @@ export class AuthClient {
       host.addEventListener("message", onMessage);
     });
 
-    if (search === null) return this.#failPopup("popupClosed");
+    if (search === null) return this.#failPopup(new AuthSignInError("popupClosed"));
     popup.close();
 
     const params = new URLSearchParams(search);
     const error = params.get("error");
-    if (error) return this.#failPopup(toSignInErrorCode(error));
+    if (error) return this.#failPopup(toSignInError(error));
     const code = params.get("code");
-    if (!code) return this.#failPopup("exchangeFailed");
+    if (!code) return this.#failPopup(new AuthSignInError("exchangeFailed"));
 
     const result = await this.#exchangeCode(
       code,
@@ -575,18 +611,17 @@ export class AuthClient {
       codeVerifier,
       nonce
     );
-    if (typeof result === "string") return this.#failPopup(result);
+    if (result instanceof AuthSignInError) return this.#failPopup(result);
     return this.#completeSignIn(result);
   }
 
   // Records a failed popup sign-in, then throws it to the caller. Blocked
   // keeps requests waiting so the user can try again. Closed cancels them.
   // Anything else signs the user out.
-  #failPopup(code: AuthSignInErrorCode): never {
-    const error = new AuthSignInError(code);
-    if (code === "popupBlocked") {
+  #failPopup(error: AuthSignInError): never {
+    if (error.code === "popupBlocked") {
       this.#setState({ error });
-    } else if (code === "popupClosed") {
+    } else if (error.code === "popupClosed") {
       this.#cancelWaiting("signInCancelled");
       this.#setState({ error });
     } else {
@@ -698,19 +733,18 @@ export class AuthClient {
   };
 
   // The back button restored this page from the browser's cache. The
-  // session may have ended while it was away, so ask again.
+  // session may have ended while it was away, so ask again. The status
+  // stays as it is during the check, so the app isn't unmounted.
   async #recheck(): Promise<void> {
     const { status } = this.#state;
     // A signed-out tab waits for its own Sign in click.
     if (status !== "signedIn" && status !== "expired") return;
-    this.#setState({ status: "loading" });
 
     let response: Response;
     try {
       response = await this.#fetchSessionCheck();
     } catch {
       // Carry on as before. The next 401 shows the box.
-      this.#setState({ status });
       return;
     }
 
@@ -796,20 +830,15 @@ export class AuthClient {
     );
   }
 
-  #failSignIn(code: AuthSignInErrorCode): void {
-    this.#setState({
-      status: "signedOut",
-      user: null,
-      mode: null,
-      error: new AuthSignInError(code),
-    });
+  #failSignIn(error: AuthSignInError): void {
+    this.#setState({ status: "signedOut", user: null, mode: null, error });
   }
 
   // A failed return from the login page. Clears the code from the address
   // and goes back to the page the user asked for.
-  #failRedirect(code: AuthSignInErrorCode, returnTo: string): void {
+  #failRedirect(error: AuthSignInError, returnTo: string): void {
     window.history.replaceState(null, "", toSameOriginPath(returnTo));
-    this.#failSignIn(code);
+    this.#failSignIn(error);
   }
 
   async #readUser(response: Response): Promise<UserInfo | null> {
@@ -848,8 +877,8 @@ export class AuthClient {
       (url.searchParams.has("code") || url.searchParams.has("error"));
     if (!isReturn) return null;
 
-    const stored = sessionStorage.getItem(PENDING_SIGN_IN_KEY);
-    sessionStorage.removeItem(PENDING_SIGN_IN_KEY);
+    const stored = readStorage(PENDING_SIGN_IN_KEY);
+    removeStorage(PENDING_SIGN_IN_KEY);
     if (!stored) return null;
 
     try {

@@ -23,4 +23,10 @@ describe("happy path - decodeIdToken", () => {
 
     expect(user?.preferred_name).toBe("Zoë 李");
   });
+
+  it("accepts an email the format rules would reject", () => {
+    const user = decodeIdToken(buildIdToken({ email: "admin@telicent" }));
+
+    expect(user?.email).toBe("admin@telicent");
+  });
 });

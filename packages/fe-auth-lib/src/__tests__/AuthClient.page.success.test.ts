@@ -124,7 +124,7 @@ describe("happy path - AuthClient page close and restore", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(statuses).toEqual(["loading", "signedIn"]);
+    expect(statuses).toEqual(["signedIn"]);
     expect(client.getState()).toMatchObject({
       status: "signedIn",
       user: { sub: "user-1" },

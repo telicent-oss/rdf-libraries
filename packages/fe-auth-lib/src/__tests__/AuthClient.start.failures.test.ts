@@ -66,4 +66,39 @@ describe("failure path - AuthClient start", () => {
 
     expect(window.location.assign).toHaveBeenCalledTimes(1);
   });
+
+  it("shows signed out without redirecting when sessionStorage can't be written", async () => {
+    mockFetchRoutes({ "GET /session/check": jsonResponse({}, 401) });
+    const setItem = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage is off");
+    });
+    const client = new AuthClient(createConfig());
+
+    await client.start();
+
+    setItem.mockRestore();
+    expect(client.getState()).toMatchObject({
+      status: "signedOut",
+      user: null,
+      error: { code: "storageBlocked" },
+    });
+    expect(window.location.assign).not.toHaveBeenCalled();
+  });
+
+  it("still signs in with the cookie when sessionStorage can't be read", async () => {
+    mockFetchRoutes({
+      "GET /session/check": jsonResponse({ id_token: buildIdToken() }),
+    });
+    const spies = ["getItem", "removeItem"].map((method) =>
+      jest.spyOn(Storage.prototype, method as "getItem").mockImplementation(() => {
+        throw new Error("storage is off");
+      })
+    );
+    const client = new AuthClient(createConfig());
+
+    await expect(client.start()).resolves.toBeUndefined();
+
+    spies.forEach((spy) => spy.mockRestore());
+    expect(client.getState().status).toBe("signedIn");
+  });
 });

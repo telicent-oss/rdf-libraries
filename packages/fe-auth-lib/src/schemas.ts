@@ -7,7 +7,9 @@ import { z } from "zod";
 export const GetUserInfoSchema = z.object({
   // Core user identity (from JWTConfig.java:169-171)
   sub: z.string(),
-  email: z.email(),
+  // Display only. The auth server stores whatever address the upstream
+  // provider gave it, so a format check here would lock that user out.
+  email: z.string(),
   preferred_name: z.string(),
   isActive: z.boolean().optional(),
 

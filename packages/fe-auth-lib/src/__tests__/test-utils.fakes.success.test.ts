@@ -1,5 +1,4 @@
 import {
-  FakeAxios,
   FakeBroadcastChannel,
   buildIdToken,
   decodeJwtPayload,
@@ -131,32 +130,5 @@ describe("happy path - AuthClient test helpers", () => {
       "https://app.telicent.localhost",
       popup,
     ]);
-  });
-
-  it("runs axios interceptors and rejects a failed status with config and response", async () => {
-    const axios = new FakeAxios();
-    axios.adapter.mockReturnValue(401);
-    axios.interceptors.request.use((config) => ({ ...config, method: "post" }));
-    const rejected = jest.fn((error: unknown) => Promise.reject(error));
-    axios.interceptors.response.use(undefined, rejected);
-
-    await expect(axios.request({ url: "/api/x" })).rejects.toEqual({
-      config: { url: "/api/x", method: "post" },
-      response: { status: 401 },
-    });
-    expect(rejected).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops running an ejected axios interceptor", async () => {
-    const axios = new FakeAxios();
-    const id = axios.interceptors.request.use((config) => ({
-      ...config,
-      withCredentials: true,
-    }));
-    axios.interceptors.request.eject(id);
-
-    await axios.request({ url: "/api/x" });
-
-    expect(axios.adapter.mock.calls[0][0].withCredentials).toBeUndefined();
   });
 });

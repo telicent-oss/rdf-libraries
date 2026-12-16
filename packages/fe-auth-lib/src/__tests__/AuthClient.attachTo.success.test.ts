@@ -1,11 +1,11 @@
 import { AuthClient } from "../AuthClient";
 import { AUTH_CHANNEL_NAME } from "../constants";
 import {
-  FakeAxios,
   FakeBroadcastChannel,
   TEST_APP_ORIGIN,
   buildIdToken,
   buildUser,
+  createAxios,
   createConfig,
   flushPromises,
   installFakeBroadcastChannel,
@@ -59,6 +59,10 @@ const postFromOtherTab = async (data: unknown) => {
   await flushPromises();
 };
 
+// The headers axios handed to the transport on the nth call, as a plain object.
+const sentHeaders = (adapter: ReturnType<typeof createAxios>["adapter"], call = 0) =>
+  adapter.mock.calls[call][0].headers.toJSON();
+
 describe("happy path - AuthClient attachTo", () => {
   let replaceState: jest.SpyInstance;
 
@@ -77,91 +81,91 @@ describe("happy path - AuthClient attachTo", () => {
 
   it("sends same-site requests with the cookie and no Authorization header", async () => {
     const client = await signInSameSite();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
+    const { instance, adapter } = createAxios();
+    client.attachTo(instance);
 
-    await axios.request({ url: "/api/x" });
+    await instance.get("/api/x");
 
-    const [sent] = axios.adapter.mock.calls[0];
-    expect(sent.withCredentials).toBe(true);
-    expect(sent.headers).not.toHaveProperty("Authorization");
+    expect(adapter.mock.calls[0][0].withCredentials).toBe(true);
+    expect(sentHeaders(adapter)).not.toHaveProperty("Authorization");
   });
 
   it("adds the XSRF token to same-site writes", async () => {
     const client = await signInSameSite();
     setCookies("XSRF-TOKEN=xsrf-1");
-    const axios = new FakeAxios();
-    client.attachTo(axios);
+    const { instance, adapter } = createAxios();
+    client.attachTo(instance);
 
-    await axios.request({ url: "/api/x", method: "post" });
+    await instance.post("/api/x");
 
-    expect(axios.adapter.mock.calls[0][0].headers).toMatchObject({
-      "X-XSRF-TOKEN": "xsrf-1",
-    });
+    expect(sentHeaders(adapter)).toMatchObject({ "X-XSRF-TOKEN": "xsrf-1" });
   });
 
   it("sends cross-site requests with the token", async () => {
     const client = await signInCrossSite();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
+    const { instance, adapter } = createAxios();
+    client.attachTo(instance);
 
-    await axios.request({ url: "/api/x" });
+    await instance.get("/api/x");
 
-    expect(axios.adapter.mock.calls[0][0].headers).toMatchObject({
+    expect(sentHeaders(adapter)).toMatchObject({
       Authorization: "Bearer session-1",
     });
   });
 
   it("holds a 401 and resends it once when the same user signs back in", async () => {
     const client = await signInSameSite();
-    const axios = new FakeAxios();
-    client.attachTo(axios);
-    axios.adapter.mockReturnValueOnce(401);
+    const { instance, adapter } = createAxios();
+    client.attachTo(instance);
+    adapter.mockReturnValueOnce(401);
 
-    const held = axios.request({ url: "/api/x" });
+    const held = instance.get("/api/x");
     await flushPromises();
     expect(client.getState().status).toBe("expired");
 
     await postFromOtherTab({ type: "signedIn", user: buildUser() });
 
     await expect(held).resolves.toMatchObject({ status: 200 });
-    expect(axios.adapter).toHaveBeenCalledTimes(2);
+    expect(adapter).toHaveBeenCalledTimes(2);
   });
 
-  it("stops adding headers after detach", async () => {
+  it("stops adding headers and holding 401s after detach", async () => {
     const client = await signInSameSite();
-    const axios = new FakeAxios();
-    const detach = client.attachTo(axios);
+    const { instance, adapter } = createAxios();
+    const detach = client.attachTo(instance);
 
     detach();
-    await axios.request({ url: "/api/x" });
+    await instance.get("/api/x");
+    adapter.mockReturnValue(401);
 
-    expect(axios.interceptors.request.handlers.size).toBe(0);
-    expect(axios.interceptors.response.handlers.size).toBe(0);
-    expect(axios.adapter.mock.calls[0][0].withCredentials).toBeUndefined();
+    expect(adapter.mock.calls[0][0].withCredentials).toBeUndefined();
+    await expect(instance.get("/api/x")).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+    expect(client.getState().status).toBe("signedIn");
   });
 
   it("attaches once however many times it's called", async () => {
     const client = await signInSameSite();
-    const axios = new FakeAxios();
+    const { instance } = createAxios();
+    const use = jest.spyOn(instance.interceptors.request, "use");
 
-    const first = client.attachTo(axios);
-    const second = client.attachTo(axios);
+    const first = client.attachTo(instance);
+    const second = client.attachTo(instance);
 
     expect(second).toBe(first);
-    expect(axios.interceptors.request.handlers.size).toBe(1);
-    expect(axios.interceptors.response.handlers.size).toBe(1);
+    expect(use).toHaveBeenCalledTimes(1);
   });
 
   it("keeps two instances separate", async () => {
     const client = await signInSameSite();
-    const one = new FakeAxios();
-    const two = new FakeAxios();
-    const detachOne = client.attachTo(one);
-    client.attachTo(two);
+    const one = createAxios();
+    const two = createAxios();
+    const detachOne = client.attachTo(one.instance);
+    client.attachTo(two.instance);
 
     detachOne();
-    await two.request({ url: "/api/x" });
+    await two.instance.get("/api/x");
 
     expect(two.adapter.mock.calls[0][0].withCredentials).toBe(true);
   });

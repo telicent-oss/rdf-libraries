@@ -1,14 +1,15 @@
 import { TextEncoder as NodeTextEncoder } from "util";
 import { setImmediate as realSetImmediate } from "timers";
+import axios, {
+  AxiosError,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from "axios";
 import {
   GetUserInfoSchema,
   type AuthClientConfig,
   type UserInfo,
 } from "../schemas";
-import type {
-  AxiosLikeInstance,
-  AxiosLikeInterceptorManager,
-} from "../types";
 
 type JwtPayload = Record<string, unknown>;
 type JwtHeader = Record<string, unknown>;
@@ -502,70 +503,30 @@ export const firePageShow = (persisted: boolean): void =>
 
 export const firePageHide = (): void => firePageTransition("pagehide", false);
 
-export interface FakeAxiosConfig {
-  url: string;
-  method?: string;
-  headers?: Record<string, unknown>;
-  withCredentials?: boolean;
-}
-
-export interface FakeAxiosResponse {
-  status: number;
-  config: FakeAxiosConfig;
-}
-
-class FakeInterceptorManager<V> implements AxiosLikeInterceptorManager<V> {
-  readonly handlers = new Map<
-    number,
-    {
-      fulfilled?: (value: V) => V | Promise<V>;
-      rejected?: (error: unknown) => unknown;
-    }
-  >();
-  private nextId = 0;
-
-  use(
-    fulfilled?: (value: V) => V | Promise<V>,
-    rejected?: (error: unknown) => unknown
-  ): number {
-    const id = this.nextId++;
-    this.handlers.set(id, { fulfilled, rejected });
-    return id;
-  }
-
-  eject(id: number): void {
-    this.handlers.delete(id);
-  }
-}
-
-// Runs interceptors like axios. adapter answers each request with a status.
-// A status of 300 or more rejects with { config, response: { status } }.
-export class FakeAxios
-  implements AxiosLikeInstance<FakeAxiosConfig, FakeAxiosResponse>
-{
-  readonly interceptors = {
-    request: new FakeInterceptorManager<FakeAxiosConfig>(),
-    response: new FakeInterceptorManager<FakeAxiosResponse>(),
-  };
-  // Gets a copy of each config, so a resend can't change an earlier call.
-  readonly adapter = jest.fn<number, [FakeAxiosConfig]>(() => 200);
-
-  async request(config: FakeAxiosConfig): Promise<FakeAxiosResponse> {
-    let current = config;
-    for (const { fulfilled } of this.interceptors.request.handlers.values()) {
-      if (fulfilled) current = await fulfilled(current);
-    }
-    const status = this.adapter({
-      ...current,
-      headers: { ...current.headers },
-    });
-    let result: Promise<FakeAxiosResponse> =
-      status < 300
-        ? Promise.resolve({ status, config: current })
-        : Promise.reject({ config: current, response: { status } });
-    for (const { fulfilled, rejected } of this.interceptors.response.handlers.values()) {
-      result = result.then(fulfilled, rejected) as Promise<FakeAxiosResponse>;
-    }
-    return result;
-  }
-}
+// A real axios instance whose transport is a jest mock. The mock gets the
+// config axios built and answers with a status. 300 or more rejects the way
+// axios does, with an AxiosError carrying config and response.
+export const createAxios = () => {
+  const adapter = jest.fn<number, [InternalAxiosRequestConfig]>(() => 200);
+  const instance = axios.create({
+    adapter: async (config) => {
+      const status = adapter(config);
+      const response: AxiosResponse = {
+        status,
+        statusText: "",
+        data: null,
+        headers: {},
+        config,
+      };
+      if (status < 300) return response;
+      throw new AxiosError(
+        `Request failed with status code ${status}`,
+        status < 500 ? AxiosError.ERR_BAD_REQUEST : AxiosError.ERR_BAD_RESPONSE,
+        config,
+        null,
+        response
+      );
+    },
+  });
+  return { instance, adapter };
+};
